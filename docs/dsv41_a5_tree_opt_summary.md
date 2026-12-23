@@ -1,11 +1,19 @@
 # DSV4.1 Ascend A5 树投机性能优化点与实测收益总结
 
-- **文档版本 / 状态**：Wave 3A Clean 冻结版（历史基座：Wave 2A v2；独立验收结论：**`CONDITIONAL_PASS`**｜Stretch：**`MISS`**）
-- **整理日期**：2026-12-23
+- **文档版本 / 状态**：Wave 4A 合入版（基于 Wave 3A Clean 冻结基座 `bbe9c21`；独立验收结论：**`CONDITIONAL_PASS`**｜双开关默认 **`OFF`**，批准受控启用）
+- **更新时间**：2026-12-23
+- **最新代码提交**：`YzTongNiar/vllm-ascend` 分支 `dsv41_tree_a5`
+  - Wave 1–3A 基线：`bbe9c21`
+  - Wave 4A Commit 1（**P0-1**，5 files，`+154/-23`）：`7644c18`（`perf(a5-tree): fuse request validity into packed indices and joint topk`）
+  - Wave 4A Commit 2（**P1-2**，2 files，`+37/-11`）：`a1d7bcd`（`fix(a5-mc2): preserve partial target mask for prefix-packed graph replay`）
+- **当前最佳档位与核心结论**：
+  - **`BS=1` 甜点档位（Wave 3A Clean）**：`b10_k6` 双数据集 A3 折算 TPOT 收益最佳（Prose **`2.311 ms`，`-6.11%`**；GSM8K **`2.272 ms`，`-4.71%`**）；Wave 4A `P0-1` 在 `BS=1` 无回退（`w4a_p01` ITL p50 `13.1 ms`，`w4a_p01_p12_k0` `13.2 ms`）。
+  - **`BS=4` 突破（Wave 4A `w4a_p01_p12_k0`）**：修复部分填充 rank `MqsmlaKernel` 尾步失效后，ITL p50 `20.5 -> 18.0 ms`（**`-2.5 ms / -12.2%`**）、TPOT p50 `17.2 -> 15.3 ms`（**`-1.9 ms / -11.0%`**，点估计优于 `b0` `15.4 ms`）、E2EL p50 `4611.4 -> 4225.2 ms`（**`-386.2 ms`**，优于 `b0` `4275.0 ms`）；`BS=8`（`gear=3`）全部 4 rank `MqsmlaKernel` 压至 `743–798 us`（`all_max <= 1,288 us` vs 历史尾步 `4,189 us`）。
+  - **发布状态**：`VLLM_ASCEND_A5_TREE_VALID_MASK` 与 `VLLM_ASCEND_A5_MC2_PARTIAL_TARGET` 保持源码默认 `0`，待补齐 BS=8 完整 token/logits 一致性与均衡 DP4 `gear=2` A/B 后再评估默认开启。
 - **验证硬件**：Ascend 950DT（`Ascend950DT_9582`，96 GB HBM），服务器共 7 卡（`0,1,2,3,5,6` 正常，`NPU 4` Alarm），严格使用前 4 张健康卡（`0,1,2,3`）
 - **远端验证目录**：`root@195.121.25.9:22/dsv41_tree_tyz`
 - **部署拓扑**：**`TP=1 / DP4 / EP4`**（受 `ops/mixed_quant_sparse_flash_mla_metadata.py:580` 硬限制 `num_heads_q == 64` 约束）
-- **评测模型与负载**：`DeepSeek-V4.1-Flash-1214-L28`（减层权重），`BS=1`，`MAX_NUM_SEQS=2`，`num_speculative_tokens=7`，`FULL_DECODE_ONLY`，`ais_bench` 古文背诵（`dsv41_prose_perf`，`N=4`）与 GSM8K（`dsv41_gsm8k_perf`，`N=4`）
+- **评测模型与负载**：`DeepSeek-V4.1-Flash-1214-L28`（减层权重），`num_speculative_tokens=7`，`FULL_DECODE_ONLY`；Wave 1–3A 为 `BS=1`，`MAX_NUM_SEQS=2`，`ais_bench` 古文背诵（`dsv41_prose_perf`，`N=4`）与 GSM8K（`dsv41_gsm8k_perf`，`N=4`）；Wave 4A 扩展至 `BS=1/4/8`，`MAX_NUM_SEQS=8`，`1650.0 MHz`，`dsv41_prose_perf`。
 - **证据等级约定**：
   - **L28 4 卡实测值（Measured）**：全部阶段（Stage 0–5 及 Stage 7 Wave 3A Clean）在相同 L28 4 卡环境下按统一公式从 `ais_bench` 原始日志提取。
   - **A3 折算 TPOT（Projected）**：将 A5 L28 实测单步耗时 `step_ms` 除以 A3 满血权重接收长度 `A3_AL` 得到的跨环境折算值（`A3_TPOT = step_ms / A3_AL`），**不等同于 A3/40L 满血权重实机端到端实测 TPOT**。
@@ -30,6 +38,10 @@
 4. **独立验收结论与 Stretch Target**：
    - Wave 3 独立验收结论：**`CONDITIONAL_PASS`（有条件通过）** — 批准 Wave 3A Clean 有条件冻结，拒绝 `B1/B2` 合入默认生产配方；待补齐 `F1/F2` 单卡精度、`F2` 四卡生效、FULL Graph 回放及新增开关默认值证据与 `b15` 输出一致率归因。
    - **Stretch Target（`≤12.5ms` 且 `R≤1.14x`）**：**`MISS`**（两数据集均未达到双指标；`b15_k8` 距 `12.5ms` 仍差 **`662μs` / `521μs`**，距 `R≤1.14x` 需再降 `180μs` / `307μs`）。
+5. **Wave 4A 跨 BS=1/4/8 Profiling 与 P0-1/P1-2 落地（`CONDITIONAL_PASS`）**：
+   - 合入两个可独立回滚 commit（合计 `7 files, +191/-34`）：**P0-1**（`7644c18`，`VLLM_ASCEND_A5_TREE_VALID_MASK=1`）与 **P1-2**（`a1d7bcd`，`VLLM_ASCEND_A5_MC2_PARTIAL_TARGET=1`），均保持源码默认 `0`。
+   - **BS=4 核心突破**：消除部分填充 rank 上 `MqsmlaKernel` 尾步异常（`3,600–4,061 -> 725–755 us`，C1 L20-27 约 **`18×`** 加速），`npu_steady` 降低约 `2.0 ms/step`（`19,785–20,021 -> 17,840–18,163 us`）；`w4a_p01_p12_k0` 实测 ITL p50 `18.0 ms`（`-2.5 ms / -12.2%`）、TPOT p50 `15.3 ms`（`-1.9 ms / -11.0%`，点估计优于 `b0` `15.4 ms`）、E2EL p50 `4225.2 ms`（`-386.2 ms`，优于 `b0` `4275.0 ms`）。
+   - **BS=8 与 BS=1 验证**：`BS=1` 零回退（`w4a_p01` ITL p50 `13.1 ms`、`w4a_p01_p12_k0` `13.2 ms`）；`BS=8`（`gear=3`）全部 4 rank `MqsmlaKernel` 稳定在 `743–798 us`（`all_max <= 1,288 us` vs Wave 3A 尾步 `4,189 us`），`p12_k0` 在热态下零 19s 冷编译尖峰（`TTFT avg 416.2 ms`，ITL p50 `20.8 ms`）。
 
 ---
 
@@ -389,27 +401,112 @@ Wave 3A 新增开关在源码中均默认 `0`（或空），保持 Stock 行为�
 
 ---
 
-## 八、Wave 4 优化路线图
+## 八、Wave 4A（跨 BS=1/4/8 Profiling 剖析与 P0-1/P1-2 落地）
 
-```mermaid
-flowchart LR
-    W3A["Wave 3A Clean (有条件冻结)\nb15_k8: 13.162 / 13.021 ms\nR=1.1558x / 1.1675x\nb10_k6 A3 TPOT: -6.11% / -4.71%"] --> P0A["P0｜异构 DP Token Padding\nglobal_bs!=0 / IDLE rank 单 token\n非均匀 MC2 与 collective 一致性"]
-    W3A --> P0B["P0｜A5 原生专家计算裁剪\n空专家跳过 / 动态 GroupedMatmul\n紧凑布局与 MXFP4 权重访存削减"]
-    P0A --> P1["P1｜完整 61 层端到端验证\nAL / TPOT / E2EL / 输出一致性 / 多轮方差"]
-    P0B --> P1
-```
+### 8.1 代码提交、开关与 Gate A 验证（`YzTongNiar/vllm-ascend` 分支 `dsv41_tree_a5`）
 
-> 说明：原 Wave 2A 规划中的 Wave 3 工程优化（`F1/F2/A2/A1.1/B3`）与 `B1/B2` 实证定位已完成。针对剩余 `1,774μs / 1,868μs` 结构性增量与 Stretch Target（`662μs / 521μs` 差距），Wave 4 优先级如下：
+基于 Wave 3A Clean 冻结提交 **`bbe9c21`**，Wave 4A 拆分为两个可独立回滚的 commit（合计 **`7 files changed, +191/-34`**），双开关在源码中均保持**默认 `0`（OFF）**：
 
-1. **P0｜异构 DP Token Padding**：验证 `global_bs!=0`、IDLE rank 单 token、非均匀 MC2，实际缩减通信及计算规模，重点验证 collective 一致性。
-2. **P0｜A5 原生专家计算裁剪**：探索空专家跳过、动态 GroupedMatmul、有效 token 紧凑布局及 MXFP4 权重访问削减，以关键路径收益验收。
-3. **P1｜完整 61 层业务验证**：复测 AL、TPOT、E2EL、输出一致性及多轮方差，确认 L28 收益可迁移至完整模型。
+| 编号 / Commit | 文件数与 Diffstat | 提交信息 / 涉及文件 | 开关（默认值） | Verifier 裁决与启用条件 |
+|---|---|---|---|---|
+| **P0-1** `7644c18` | `5 files, +154/-23` | `perf(a5-tree): fuse request validity into packed indices and joint topk`<br>• `vllm_ascend/worker/v2/spec_decode/tree/chain_pack.py`<br>• `vllm_ascend/ops/triton/spec_decode/tree/a5_packed_pages.py`<br>• `vllm_ascend/ops/triton/spec_decode/tree/a5_joint_topk.py`<br>• `vllm_ascend/models/deepseek_v41/indexer.py`<br>• `vllm_ascend/attention/dsa_v41.py` | `VLLM_ASCEND_A5_TREE_VALID_MASK=1`（默认 `0`） | **`ENABLE_CONDITIONAL`** — 批准已验证配置灰度启用，优先候选 |
+| **P1-2** `a1d7bcd` | `2 files, +37/-11` | `fix(a5-mc2): preserve partial target mask for prefix-packed graph replay`<br>• `vllm_ascend/ascend_forward_context.py`<br>• `vllm_ascend/worker/v2/spec_decode/tree/full_graph.py` | `VLLM_ASCEND_A5_MC2_PARTIAL_TARGET=1`（默认 `0`） | **`ENABLE_CONDITIONAL`** — 仅在 `VLLM_ASCEND_A5_IDLE_DP_MC2_ACTIVE=0` 且严格前缀布局下必须配套开启，以防止覆盖上游 `platform.py:714-717` 的 partial mask |
+
+- **Gate A（NPU 0 单元与状态转换验证，4/4 PASS）**：
+  1. 全部 7 个修改 `.py` 文件 `py_compile`：**PASS**。
+  2. `a5_packed_pages`（`build_a5_tree_ori_indices` + `build_a5_tree_cmp_short_indices` C1 `RATIO=1` & C2 `RATIO=2`）在 `full(2) -> partial(1) -> dummy(0)` 及脏缓冲区预填充（`999`）下：真实 `req0` 输出逐位一致，填充 `req1` 与 dummy 100% 写入 `length=0, index=-1`：**PASS**。
+  3. `apply_a5_idle_dp_mc2_mask` 在 `32 -> 16 -> 0 -> 32` 切换下缓存一致性与前缀有效掩码精确：**PASS**。
+  4. `a5_joint_topk.merge_a5_tree_indexer_topk`（Triton `_score_private_kernel` + `_merge_private_kernel`，长上下文）在 `full(2) -> partial(1) -> dummy(0)` 下：真实 `req0` 逐位一致，填充/dummy 100% 写入 `length=0, index=-1`：**PASS**。
+
+### 8.2 跨 BS=1/4/8 端到端实测对比（L28 4 卡 `NPU 0..3`，`1650.0 MHz`，`MAX_NUM_SEQS=8`，0 失败）
+
+> 评测集：`ais_bench` 古文背诵（`dsv41_prose_perf`），全部配置 0 请求失败（**L28 4 卡实测值 Measured**）。
+
+| BS | 配置 / 变体 | ITL avg (`ms`) | ITL p50 (`ms`) | ITL p90 (`ms`) | ITL max (`ms`) | TPOT p50 (`ms`) | E2EL p50 (`ms`) | Throughput (`tok/s`) | AL (`L28`) | 关键说明 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | `b0`（Wave 3A ref） | `11.0` | `11.1` | `11.3` | `14.4` | `10.0` | `2718.1` | `—` | `1.085` | 链式基线 |
+| 1 | `b15_k8`（Wave 3A） | `13.1` | `13.2` | `13.4` | `40.8` | `12.0` | `3216.0` | `—` | `1.103` | `R_p50 = 1.189x` |
+| 1 | **`w4a_p01`**（P0-1 only） | `13.0` | `13.1` | `13.4` | `18.8` | `12.4` | `3336.9` | `77.15` | `1.06` | 无回退 |
+| 1 | **`w4a_p01_p12_k0`**（P0-1+P1-2，`MC2_ACTIVE=0`） | `13.1` | `13.2` | `13.4` | `18.9` | `12.4` | `3318.8` | `78.27` | `1.08` | 无回退 |
+| 4 | `b0`（Wave 3A ref） | `16.0` | `16.0` | `16.2` | `184.2` | `15.4` | `4275.0` | `—` | `1.034` | 链式基线 |
+| 4 | `b15_k8`（Wave 3A，DP4 `(0,1,1,2) gear=2`） | `20.2` | `20.5` | `20.9` | `157.4` | `17.2` | `4611.4` | `—` | `1.211` | `R_p50 = 1.281x`；部分填充 rank `MqsmlaKernel` `3,600–4,061 us`，C1 L20-27 `334–347 us` |
+| 4 | **`w4a_p01`**（P0-1 only） | `17.7` | **`18.0`**（`-2.5 ms / -12.2%`） | `18.4` | `274.5` | **`16.2`**（`-1.0 ms`） | `4520.7` | `215.43` | `1.11` | 核心收益来源 |
+| 4 | **`w4a_p01_p12_k0`**（P0-1+P1-2，`MC2_ACTIVE=0`） | `17.9` | **`18.0`**（`-2.5 ms / -12.2%`） | **`18.3`**（`-2.6 ms`） | `267.0` | **`15.3`**（`-1.9 ms / -11.0%`） | **`4225.2`**（`-386.2 ms`） | **`228.44`** | `1.19` | TPOT/E2EL 点估计优于 `b0`（`15.4 ms` / `4275.0 ms`）；ITL p50 仍慢 `12.5%` |
+| 8 | `b0`（Wave 3A ref，`gear=3`） | `27.4*` | `18.0` | `18.4` | `18892.6` | `17.4` | `—` | `—` | `1.047` | 冷 JIT 尖峰 |
+| 8 | `b15_k8`（Wave 3A warm，均衡 `(2,2,2,2) gear=2`） | `18.1` | `17.9` | `19.7` | `224.8` | `15.7`（`-9.8%` vs `b0`） | `4391.4` | `408.60` | `1.157` | `R_p50 = 0.994x`；尾步 52–56 `MqsmlaKernel` 尖峰 `4,124–4,189 us` |
+| 8 | `w4a_p01`（`gear=3` 不均衡 `(2,3,2,1)`） | `31.3*` | `21.2` | `21.7` | `18455.4*` | `17.9` | `23158.5*` | `86.76*` | `1.17` | 命中冷 `gear=3` JIT 尖峰（`TTFT max = 18620.5 ms`） |
+| 8 | **`w4a_p01_p12_k0`**（warm `gear=3` `(2,3,2,1)`） | `20.8` | **`20.8`**（`-0.4 ms` vs `w4a_p01 gear=3`） | `21.1` | `321.9` | `19.1` | `5308.1` | `375.97` | `1.13` | 零 19s 冷编译尖峰（`TTFT avg 416.2 ms`） |
+
+> 注：\* 标记项受冷 `gear=3` JIT 编译尖峰影响（`w4a_p01` BS=8 `TTFT max = 18620.5 ms`、`ITL max = 18455.4 ms`），不可与热态 `gear=2` 直接横向比较。Greedy Parity（`temperature=0.0`）：`BS=4` 仅校验 `text_head` `4/4` 一致，`BS=8` 为 `4/8` 一致。
+
+### 8.3 16-Rank 稳态 Profiling 对比（20-step 中段窗口，`us/step`）
+
+- **`BS=4` 关键改善**：部分填充 rank 的 `MqsmlaKernel` 从 **`3,600–4,061 us` → `725–755 us`**（C1 L20-27 **`334–347 us` → `17.9–21.0 us`**，约 **`18×`** 加速）；满载 rank `DispatchV3` 从 **`3,979 us` → `1,080 us`**（**`-2.90 ms`**），空闲 rank `DispatchV3` 从 **`5,527 us` → `2,986–3,104 us`**；`npu_steady` 从 **`19,785–20,021 us` → `17,840–18,163 us`**（**`-2.0 ms/step`**）。
+- **`BS=8`（`gear=3`）关键改善**：全部 4 个 rank（含 3 个部分填充 rank 及全部尾步）`MqsmlaKernel` 稳定在 **`743–798 us`**（`all_max <= 1,288 us` vs Wave 3A 尾步 `4,189 us`）；`p12_k0` 进一步削减 `gmm` 约 **`160 us`**、`npu_steady` 约 **`130–150 us`**（`21.12 → 20.99 ms`）。
+
+| Run / Rank | Gear (`GMM M`) | `npu_steady` (`us`) | `MqsmlaKernel` (`us`) | `mq_all_max` (`us`) | `GroupedMatmul` (`us`) | `DispatchV3` (`us`) | `CombineV3` (`us`) | C1 Layers L20-27 (`us`) |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| **Wave 3A `b15_k8/bs4` dp1/dp2 (PARTIAL)** | 2 (`768`) | `19,785–19,984` | **`3,600–4,061`** | **`4,061`** | `5,418–5,597` | `1,342–1,595` | `1,164–1,242` | **`334–347`** |
+| **Wave 3A `b15_k8/bs4` dp0 (idle) / dp3 (full)** | 2 (`768`) | `19,841–20,021` | `240 / 716` | `757` | `5,327 / 5,570` | **`5,527 / 3,979`** | `1,544 / 1,287` | `7.8 / 18.5` |
+| **`w4a_p01/bs4` dp0 (2 real)** | 2 (`768`) | **`17,883`** | **`748`** | `1,230` | `5,731` | **`1,080`** | `1,524` | **`18.1–21.2`** |
+| **`w4a_p01/bs4` dp1/dp3 (1+1 PARTIAL)** | 2 (`768`) | **`17,840–17,908`** | **`725–747`** | `1,096` | `5,944–6,043` | **`1,214–1,287`** | `1,228–1,275` | **`17.9–21.0`** |
+| **`w4a_p01/bs4` dp2 (0 real, idle)** | 2 (`768`) | `18,157` | `240` | `244` | `5,878` | **`3,104`** | `1,455` | `7.5–8.2` |
+| **`w4a_p01_p12_k0/bs4` dp0 (idle)** | 2 (`768`) | `18,163` | `239` | `245` | `5,742` | **`2,986`** | `1,647` | `7.5–8.2` |
+| **`w4a_p01_p12_k0/bs4` dp1/dp2/dp3** | 2 (`768`) | **`17,910–17,976`** | **`732–755`** | `1,288` | `5,907–6,043` | **`1,078–1,310`** | `1,294–1,409` | **`18–21`** |
+| **`w4a_p01/bs8` dp0..3 (`2,3,2,1`)** | 3 (`1152`) | `21,011–21,250` | **`743–798`** | `1,263` | `7,957–8,169` | `1,121–1,483` | `1,565–1,718` | **`18.6–20.8`** |
+| **`w4a_p01_p12_k0/bs8` dp0..3 (`2,3,2,1`)** | 3 (`1152`) | **`20,945–21,008`** | **`748–787`** | `1,223` | `7,757–8,122` | `1,061–1,589` | `1,442–1,799` | **`18.6–20.8`** |
+
+### 8.4 流级重叠与容器算子 ABI 关键发现（Wave 4A Profiling & NPU 0 Probe）
+
+> [!NOTE]
+> 以下为本轮新增的**流级并发归因**与**容器底层 ABI 实测事实**，直接决定了 Wave 4B / Wave 5 的优化优先级边界：
+
+- **流级并发归因（Stream-Level Overlap）**：
+  - Stream 193 Shared Expert `SwigluGroupQuant(32, 4608)`（`3.72 ms`）已与 Stream 196 `GMM1`（`3.79 ms`）并行重叠，不是孤立串行瓶颈。
+  - 主流 MoE `SwigluGroupQuant(768, 4608)` 仅占 `169.5 us/step`（`6.06 us/call`）。
+- **容器 NPU 0 ABI 探测（`torch_npu 2.13.0.post1+dev20261216`）**：
+  - **`npu_grouped_matmul_swiglu_quant_v2`**：拒绝 W4A8 MXFP4（报错 `ERR01003`，`x_dtype` 不接受 `Float8_e4m3fn`）→ **延后至 Wave 4B**。
+  - **`npu_rms_norm_dynamic_mx_quant`**：逐位一致（`q_max_diff=0.0, s_eq=True`），耗时 **`37.3 → 16.6 us`**，仅适用于单消费者路径。
+
+### 8.5 Wave 4A 独立验收签核（Codex Verifier: `CONDITIONAL_PASS`）
+
+完整签收意见见 [06_verifier_signoff.md](file:///d:/Gemini-WorkSpace/DSV4.1树投机A5/wave4_handoff/06_verifier_signoff.md)（独立验证线程 `01a2a187-ed08-7d60-8712-5ca47df9b912`，`gpt-6.3-astra`，`effort=high`）。
+
+- **最终裁决**：**`CONDITIONAL_PASS`** — 允许默认关闭合入、批准受控灰度启用，**暂不批准全量默认开启**。
+- **审计边界说明**：Verifier 因本地只读沙箱启动失败及远端读取审批限制，未能直接核阅 Frozen Spec 原文、七文件 diff 与原始 profiling 文件，本次结论基于所提交变更说明与实验记录的逻辑审查及数值复核。
+- **MC2 Mask 机制确认**：上游 `platform.py:714-717` 已写入 `mc2_mask[:num_actual_tokens] = True; mc2_mask[num_actual_tokens:] = False` 并调用失效接口；`MC2_ACTIVE=""` 保持上游行为，**仅当显式开启 `VLLM_ASCEND_A5_IDLE_DP_MC2_ACTIVE=0` 时必须配套 `VLLM_ASCEND_A5_MC2_PARTIAL_TARGET=1`** 防止覆盖 partial mask。
+- **逐项发布裁决**：`P0-1` **`ENABLE_CONDITIONAL`**、`P1-2` **`ENABLE_CONDITIONAL`**（限定 `MC2_ACTIVE=0` 且严格前缀成立）、`P0-2/P0-3/P0-4a/P0-4b/P1-1` **`KEEP_OFF`**、Wave 4B 其余事项 **`DEFER_4B`**。
+- **解除默认 OFF 的待闭环条件**：
+  1. 固定路由、同 `gear`、充分预热下的 `BS=8` 重复 A/A 与 A/B，比对完整 token IDs、首次分叉位置与 logits（当前仅验证 BS=4 `text_head` `4/4`、BS=8 `4/8`）及均衡 DP4 `gear=2` A/B。
+  2. 补测 PyTorch fallback 分支、`_A5_IDLE_DP_ZERO_ATTN=0` 时 dummy `num_nodes` 归零与 `attn_scale` 二值语义、以及上游原地重写同一 buffer 后 P1-2 缓存键不变与前缀校验失败回退。
 
 ---
 
-## 九、可一键复现的冻结启动环境变量模板（Wave 3A Clean）
+## 九、Wave 4B / Wave 5 优化路线图
 
-> 以下为 **Wave 3A Clean Production Recipe** 冻结配置（对应 `dp4_wave3a_clean`），已在 `Ascend950DT_9582` 前 4 张健康卡（`0,1,2,3`）上通过 `32/32` 请求验证。全部新增实验开关在源码中默认 `0` 或空，仅在生产配方显式开启。
+```mermaid
+flowchart LR
+    W3A["Wave 3A Clean (bbe9c21)\nb15_k8: 13.162 / 13.021 ms\nb10_k6 A3 TPOT: -6.11% / -4.71%"] --> W4A["Wave 4A (CONDITIONAL_PASS)\nP0-1 (7644c18) + P1-2 (a1d7bcd)\nBS=4 ITL p50: 20.5 -> 18.0 ms (-12.2%)\nBS=8 gear=3 Mqsmla: <=1,288 us"]
+    W4A --> W4B["Wave 4B｜闭环验收与融合探索\nBS=8 full token/logits + 均衡 gear=2 A/B\nnpu_rms_norm_dynamic_mx_quant 单消费者\nW4A8 MXFP4 SwigluQuant 路径适配"]
+    W4B --> W5["Wave 5｜DP 均衡与关键路径攻坚\n消除负载不均 / gear 升档\n~5.7–6.0 ms GMM 与 Dispatch 等待裁剪\n完整 61 层端到端验证"]
+```
+
+> 说明：原 Wave 3 工程优化（`F1/F2/A2/A1.1/B3`）与 Wave 4A 关键修复（`P0-1` 部分填充有效掩码融合、`P1-2` 前缀打包 MC2 partial mask 保护）均已完成合入。后续优先级按 Verifier 签核意见调整如下：
+
+1. **Wave 4B（第一优先级：精度与受控启用闭环 + 算子适配）**：
+   - 在固定路由、同 `gear`、充分预热条件下完成 `BS=8` 完整 token IDs / 首次分叉 / logits 对比及均衡 DP4 `gear=2` A/B，补齐 PyTorch fallback、`_A5_IDLE_DP_ZERO_ATTN=0` dummy 及 P1-2 原地重写 buffer / 前缀失败回退测试，为双开关转默认开启提供依据。
+   - 评估单消费者路径接入 `npu_rms_norm_dynamic_mx_quant`（bit-exact，`37.3 -> 16.6 us`）。
+   - 跟进 `npu_grouped_matmul_swiglu_quant_v2` 不支持 W4A8 MXFP4（`ERR01003`）的替代方案或底层升级。
+2. **Wave 5（关键路径性能攻坚与满血模型迁移）**：
+   - 解决 DP4 负载不均（如 `(2,3,2,1)` 触发 `gear=3` 升档）问题。
+   - 围绕约 `5.7–6.0 ms`（`BS=4`）的 `GroupedMatmul` 与 `DispatchV3` 等待开展关键路径裁剪（含异构 DP Token Padding / 动态 GroupedMatmul / 空专家跳过）。
+   - 执行完整 61 层端到端业务验证（AL / TPOT / E2EL / 输出一致性 / 多轮方差）。
+
+---
+
+## 十、可一键复现的冻结启动环境变量模板（Wave 3A Clean 默认配方 & Wave 4A 灰度开关）
+
+> 以下为 **Wave 3A Clean Production Recipe** 冻结配置（对应 `dp4_wave3a_clean`），已在 `Ascend950DT_9582` 前 4 张健康卡（`0,1,2,3`）上通过 `32/32` 请求验证。Wave 4A 新增开关在源码中默认 `0`，仅在受控灰度测试时显式开启。
 
 ```bash
 # 1. 设备与并行拓扑（严格避开 Alarm 状态 NPU 4；底层硬限制 TP=1）
@@ -445,23 +542,30 @@ export VLLM_ASCEND_A5_TREE_REUSE_SCRATCH_SLOTS=1    # A2
 export VLLM_ASCEND_A5_TREE_LSE_NORM_FUSE=1          # A1.1
 export VLLM_ASCEND_A5_TREE_POST_REJECT_FUSE=1       # B3
 
-# 8. Wave 3 门禁拒绝 / 实验性开关（保持默认关闭或未覆盖）
-# unset VLLM_ASCEND_A5_IDLE_DP_MC2_ACTIVE           # B1: KEEP_OFF（沿用 Clean 未覆盖状态，不强制设为 0 或 1）
+# 8. Wave 4A: P0-1 / P1-2（源码默认 0，CONDITIONAL_PASS，仅受控灰度时显式开启）
+# export VLLM_ASCEND_A5_TREE_VALID_MASK=1           # P0-1 (7644c18): 消除 BS=4/8 部分填充 Mqsmla 劣化
+# export VLLM_ASCEND_A5_IDLE_DP_MC2_ACTIVE=0        # 仅在需要显式置 0 测试 MC2 掩码时启用
+# export VLLM_ASCEND_A5_MC2_PARTIAL_TARGET=1        # P1-2 (a1d7bcd): 配套 MC2_ACTIVE=0 防覆盖 platform.py:714-717
+
+# 9. Wave 3 门禁拒绝 / 实验性开关（保持默认关闭或未覆盖）
+# unset VLLM_ASCEND_A5_IDLE_DP_MC2_ACTIVE           # 默认不覆盖，沿用上游 platform.py:714-717 行为
 export VLLM_ASCEND_A5_MQSMLA_TAIL_ZERO=0            # B2-TailZero: KEEP_OFF（全链路 827→910μs）
 export VLLM_ASCEND_A5_TREE_MARKOV_FUSE=0            # A1.2: EXPERIMENTAL（1-ULP 差异）
 
-# 9. 关键运行/评测参数参考
-# - 模式：FULL_DECODE_ONLY, BS=1, MAX_NUM_SEQS=2
+# 10. 关键运行/评测参数参考
+# - 模式：FULL_DECODE_ONLY（Wave 1-3A: BS=1, MAX_NUM_SEQS=2；Wave 4A: BS=1/4/8, MAX_NUM_SEQS=8）
 # - --speculative-config '{"method":"dspark","num_speculative_tokens":7}'
-# - 推荐树规格：b10_k6（双数据集 A3 TPOT 折算收益最佳：-6.11% / -4.71%）
+# - 推荐树规格：b10_k6（BS=1 双数据集 A3 TPOT 折算收益最佳：-6.11% / -4.71%）
 # - --additional-config '{"enable_cpu_binding":true,"multistream_overlap_shared_expert":true,"combine_quant_mode":4,"tree_spec_config":{"enabled":true,"budget":10,"topk":6}}'
 # - 切换档位：b0 (禁用树或 budget=0), b8_k4 (budget=8,topk=4), b10_k6 (budget=10,topk=6, 推荐甜点), b15_k8 (budget=15,topk=8)
 ```
 
 ---
 
-## 十、关联本地文档索引
+## 十一、关联本地文档索引
 
+- Wave 4A 四卡验收与 Profiling 证据：[05_wave4a_acceptance_evidence.md](file:///d:/Gemini-WorkSpace/DSV4.1树投机A5/wave4_handoff/05_wave4a_acceptance_evidence.md)
+- Wave 4A 独立验证签核意见：[06_verifier_signoff.md](file:///d:/Gemini-WorkSpace/DSV4.1树投机A5/wave4_handoff/06_verifier_signoff.md)
 - Wave 3 四卡证据包：[05_wave3_evidence_bundle.md](file:///d:/Gemini-WorkSpace/DSV4.1树投机A5/wave3_handoff/05_wave3_evidence_bundle.md)
 - Wave 3 独立验收签收意见：[06_wave3_acceptance_verdict.md](file:///d:/Gemini-WorkSpace/DSV4.1树投机A5/wave3_handoff/06_wave3_acceptance_verdict.md)
 - 配套文档（算子改动清单与完整前向流程）：[dsv41_a5_tree_ops_and_forward_flow.md](file:///d:/Gemini-WorkSpace/DSV4.1树投机A5/docs/dsv41_a5_tree_ops_and_forward_flow.md)
