@@ -7,6 +7,8 @@
 | 文档 | 说明 |
 | --- | --- |
 | [**DSV41_A5_TREE_FINAL_REPORT_20261225.md**](./DSV41_A5_TREE_FINAL_REPORT_20261225.md) | **唯一最新版最终交付报告（2026-12-25）**：Stage 1 Clean-Room Rebase（0 Attention 分叉、0 `vllm` 补丁）+ Stage 2 RedRSI-Serve / CANNBot-DSL 融合 RSI + 同代码基线树/链实测与满血折算收益 + 复现与热更新指南 |
+| [docs/dsv41_a5_tree_operator_changes_summary_table.md](./docs/dsv41_a5_tree_operator_changes_summary_table.md) | **全量算子改动汇总总表**：按 `算子类型 / 变更类型(未改动/改动/新增) / 算子 / 位置 / 原始功能 / 实现功能` 一表总览全部 CANNBot-DSL、AscendC/CANN 与 Triton 算子 |
+| [docs/dsv41_a5_tree_operator_changes_detail.md](./docs/dsv41_a5_tree_operator_changes_detail.md) | **算子改动分类详表**：按 CANNBot-DSL、AscendC/CANN 与 Triton 分章节详述各算子的原始功能、改动/新增功能、默认状态与实机加速 |
 | [docs/dsv41_a3_tree_acceptance_length.md](./docs/dsv41_a3_tree_acceptance_length.md) | Atlas A3 满血权重树投机与 DSpark 链式基线接收长度（`AL`）原始参考基线（用于满血 TPOT 折算） |
 
 ## 对应代码仓库与版本锚点
