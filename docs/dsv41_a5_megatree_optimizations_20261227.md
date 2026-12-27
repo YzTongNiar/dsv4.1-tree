@@ -94,8 +94,8 @@
 - 修复上游 `RedRSI-Serve` 在 FastAPI/Pydantic v2 下 `/orsi/control` 的 `HTTP 400 query.request` 缺陷（`dsv41_hotswap_entrypoint.py`），建成 `redrsi-hotswap-ctl` 控制栈；
 - 8 卡实机验证 `hot-code --no-recapture` 仅 **43~70 ms** 完成全部 8 个 DP Worker 的代码热替换、`stats` 命中计数与 `commit`，将图外优化单轮迭代周期从 ~8 分钟冷重启缩短至秒级。
 
-### 4.2 Round 4+ 后续演进方向（结合 `BS=1/2/4/8` 实测新发现）
-1. **【纯树投机专属 — 高优先级】消除 PD 同驻 `TreeMixedBatch`（Prefill + Decode）Eager 尖刺**：8 卡 `BS=1/2/4/8` 压测表明，在 `in2048 BS=1/2` 与 `128K BS=2` 上树投机稳态纯 Decode（`ITL p50`）已具备 `-2.7% ~ -7.7%` 净收益，但新请求插入触发 `mixed=True` 回退 Eager 会产生 `~400 ms` 派发与 `3.2~6.5 s` 动态 shape JIT 尖刺（链式 `< 0.5 s`）。建议通过 Prefill/Decode 步隔离、混合步临时降级轻量路径或预热混合步核消除长尾，即可将 `BS ≤ 2` PD 同驻端到端收益全线翻正。
+### 4.2 Round 4+ 后续演进方向（结合总 `BS=1/4/8/12` 与单卡 `BS=1/2/4/8` 实测新发现）
+1. **【纯树投机专属 — 最高优先级】消除 `TreeMixedBatch`（Prefill + Decode）首步 5s Eager/JIT 尖刺**：总 `BS=1/4/8/12`（`MNS=2`）实测一锤定音——总 `BS ≤ 8`（每卡 `≤ 1` 请求，零混部步）时树投机在赤兔/in2048/128K 三场景全线大胜（`BS=8` 端到端 TPOT `-4.4% / -7.8% / -14.1%`，系统总吞吐 `+12.1% / +21.2% / +15.2%`），且 `ITL Max` 仅 `0.35~0.44 s`；而总 `BS = 12`（4 卡首次出现 `BS_per_dp = 2`）虽稳态纯 Decode `ITL p50` 仍占优（`R_step=1.128×~1.157×`），但三场景在同一临界点同步出现 **`4.97~5.56 s` 首步 `ITL Max` 与 `+2.2~4.3 s` `TTFT` 尖刺**（链式始终 `< 0.45 s`）。通过 Prefill/Decode 步隔离、混合步临时降级轻量路径或预热混合步核消除该尖刺，即可把总 `BS=12` 及单卡 `BS=2`（总 `BS=16`）的端到端收益立刻全线翻正。
 2. **【纯树投机专属 — 高优先级】`BS` 自适应动态树预算（Adaptive Tree Budget）+ 放宽 `topk_lse_v2` 至 `M ≤ 128`**：实测 `B15/K8` 在 `DP8` 满载下 `BS=4` 为纯 Decode 盈亏拐点（`R_step ≈ 1.20×`）、`BS=8` 越过盈亏线（`R_step ≈ 1.25×` 且 `max_m = 104 > 64` 触发 `topk_lse_v2` 回退）。建议按实时并发动态收敛预算（如 `BS=1..2 → B15`、`BS=4 → B7/B10`、`BS≥8 → B0` 链式）并支持 `topk_lse_v2` `M ≤ 128`，实现全并发区间严格非劣于链式。
 3. **【骨干共用算子】预构建离线 CBD DSO 包**：若在具备 `cannbot` 编译器的构建机上离线编译并挂载 `VLLM_ASCEND_CBD_CACHE_DIR`，可直接零代码改动激活已接入的 `clipped_swiglu_mxquant`（激活+量化二合一）、`kv_norm_partial_rope` 与 `rmsnorm_mxquant`（双输出省去独立 `RmsNorm`）。
 4. **【纯树投机专属】同前缀反事实实验与评分校准**：开展离线同前缀归因实验，区分 K-miss / Budget-miss / Calibration-miss，探索 Markov 偏置强度 $\lambda$ 校准或接入 DSpark 现有 Confidence Head，进一步拉升 `B15/K8` 在全并发下的 `AL` 盈亏天花板。
