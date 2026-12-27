@@ -9,8 +9,8 @@
 | 文档 | 说明 |
 | --- | --- |
 | [**docs/dsv41_a5_megatree_operator_changes_table_20261227.md**](./docs/dsv41_a5_megatree_operator_changes_table_20261227.md) | **算子改动总表（4 列：类别 / 算子类型 / 原功能 / 新增功能）**：按 `cannbot-dsl` → `tilelang` → `ascendC` → `triton` 排列，覆盖全部新增、修改与复用算子 |
-| [**docs/dsv41_a5_megatree_benchmark_results_20261227.md**](./docs/dsv41_a5_megatree_benchmark_results_20261227.md) | **全量测试与验证结果总览**：8 卡 Before → R1 → R2（`B15/K8` & `B23/K8`）→ R3 三场景评测（GSM8K 128K / 赤兔 / in2048）、Profiling 内核演进、单卡微基准、RedRSI 50ms 热更新与 237 项 NPU Triton / 91 项 CPU 门禁 |
-| [**docs/dsv41_a5_megatree_optimizations_20261227.md**](./docs/dsv41_a5_megatree_optimizations_20261227.md) | **核心优化点系统梳理**：R1（MegaTree V2 + Best-First）、R2（A5 `clipped_swiglu_triton` + 64-AIV 融合 Markov TopK-LSE + `M<=64` 解锁 + 图外热路径 + `B23` 规律）、R3（原生共享 `RMSNorm+MXFP8`）与 Round 4+ 路线图 |
+| [**docs/dsv41_a5_megatree_benchmark_results_20261227.md**](./docs/dsv41_a5_megatree_benchmark_results_20261227.md) | **全量测试与验证结果总览**：8 卡 Before → R1 → R2（`B15/K8` & `B23/K8`）→ R3（含同代码链式对照 `after_r3_b0_k7`、纯净「树 vs 链」收益与公共骨干算子收益拆分）、Profiling 内核演进、单卡微基准、RedRSI 50ms 热更新与 237 项 NPU Triton / 91 项 CPU 门禁 |
+| [**docs/dsv41_a5_megatree_optimizations_20261227.md**](./docs/dsv41_a5_megatree_optimizations_20261227.md) | **核心优化点系统梳理**：明确区分「纯树投机专属优化」与「骨干共用算子优化」，涵盖 R1（MegaTree V2 + Best-First）、R2（A5 `clipped_swiglu_triton` + 64-AIV 融合 Markov TopK-LSE + `M<=64` 解锁 + 图外热路径 + `B23` 规律）、R3（原生共享 `RMSNorm+MXFP8`）与 Round 4+ 路线图 |
 
 ### 历史基线交付（2026-12-25）
 
